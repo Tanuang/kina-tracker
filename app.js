@@ -316,7 +316,11 @@ function renderMore(){
   <div class="card"><h2>Income categories</h2><div class="chips" id="ic"></div>
     <div class="row" style="margin-top:10px"><input id="icn" placeholder="New category" maxlength="30"><button id="ica">Add</button></div>
     <div class="muted" style="margin-top:8px">Tap a category to remove it. Records already saved keep their category.</div></div>
+  <div class="card" style="border-color:var(--exp)"><h2 style="color:var(--exp)">Reset everything</h2>
+    <div class="muted">Deletes all accounts, records and categories on this phone and starts the app fresh. This cannot be undone unless you have a backup file.</div>
+    <button class="danger" id="reset" style="width:100%;margin-top:12px">Reset everything</button></div>
   <div class="muted" style="text-align:center;margin:10px 0 20px">Kina Tracker · ${S.accounts.length} accounts · ${S.tx.length} records</div>`;
+  $('#reset').onclick = openReset;
   $('#bk').onclick = () => { const d = new Date(); downloadFile('kina-tracker-backup-'+today()+'.json', JSON.stringify(Object.assign({}, S, {exported:d.toISOString()}), null, 1), 'application/json');
     S.lastBackup = Date.now(); save(); toast('Backup file saved to Downloads'); render(); };
   $('#ex').onclick = () => { downloadFile('kina-tracker-'+today()+'.csv', '﻿'+csv(), 'text/csv'); toast('Spreadsheet saved to Downloads'); };
@@ -336,6 +340,31 @@ function renderMore(){
     draw();
   };
   catEditor('expCats','#ec','#ecn','#eca'); catEditor('incCats','#ic','#icn','#ica');
+}
+
+function saveBackupFile(){
+  downloadFile('kina-tracker-backup-'+today()+'.json', JSON.stringify(Object.assign({}, S, {exported:new Date().toISOString()}), null, 1), 'application/json');
+  S.lastBackup = Date.now(); save();
+}
+function openReset(){
+  const hasData = S.accounts.length || S.tx.length;
+  sheet(`<div class="row"><div style="font-weight:700;font-size:19px;color:var(--exp)">Reset everything?</div><button data-close aria-label="Close">✕</button></div>
+    <p style="margin:12px 0 0">This deletes <b>${S.accounts.length} accounts</b> and <b>${S.tx.length} records</b> from this phone, and puts the categories back to the starting list.</p>
+    ${hasData?'<button data-bk style="width:100%;margin-top:14px">Save a backup file first</button>':''}
+    <label for="rc">Type RESET to confirm</label><input id="rc" autocomplete="off" autocapitalize="characters" placeholder="RESET">
+    <div class="err" id="rerr"></div>
+    <div class="grid2" style="margin-top:14px"><button data-no>Cancel</button><button class="danger" data-yes>Delete everything</button></div>`,
+  (s, close) => {
+    s.querySelector('[data-close]').onclick = close; s.querySelector('[data-no]').onclick = close;
+    const bk = s.querySelector('[data-bk]'); if(bk) bk.onclick = () => { saveBackupFile(); toast('Backup file saved to Downloads'); bk.textContent = 'Backup saved'; };
+    const inp = s.querySelector('#rc'), err = s.querySelector('#rerr');
+    inp.oninput = () => err.textContent = '';
+    s.querySelector('[data-yes]').onclick = () => {
+      if(inp.value.trim().toUpperCase() !== 'RESET') return err.textContent = 'Type RESET in the box to confirm.';
+      S = blank(); save(); histMonth = monthKey(today()); histAcc = ''; histSearch = '';
+      close(); toast('Everything has been reset'); go('home');
+    };
+  });
 }
 
 /* ---------- start ---------- */
