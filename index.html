@@ -73,9 +73,15 @@ header h1{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ti-nm{font-size:13px;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
 .ti-v{font-size:12px;font-weight:600;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
 .sm{min-height:36px;padding:4px 12px;font-size:14px}
-.acc-tiles .acc-tile{aspect-ratio:1/1;min-height:0;justify-content:center;gap:8px;padding:10px 6px}
-.acc-tile .ti-ic{width:56px;height:56px;border-radius:16px}
-.acc-tile .ti-nm{font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.acc-tiles .acc-tile{aspect-ratio:1/1;min-height:0;justify-content:center;gap:6px;padding:8px 6px}
+.acc-tile .ti-ic{width:52px;height:52px;border-radius:16px}.acc-tile>span{flex:none}
+.acc-tile .ti-nm{font-size:14px;line-height:1.3;padding-bottom:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.acc-tile{position:relative}.ti-cur{position:absolute;top:7px;right:7px;font-size:11px;font-weight:700;letter-spacing:.3px;color:var(--brand);background:var(--brand2);border-radius:6px;padding:2px 6px}
+.calc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.calc button{min-height:62px;font-size:24px;font-weight:600;border-radius:14px}
+.calc .op{background:var(--brand2);color:var(--brand);font-size:28px}
+.calc .fn{color:var(--mute)}
+.calc .eq{background:var(--brand);color:#fff;border-color:var(--brand);font-size:28px}
 .add-tile{border-style:dashed;color:var(--brand)}.add-tile .ti-ic{background:var(--brand2)}
 button:disabled{opacity:.5}
 .acard{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}

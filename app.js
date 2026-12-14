@@ -6,10 +6,10 @@ const DEFAULT_EXP = ['Food','Fuel and transport','Phone credit','Family and chur
 const DEFAULT_INC = ['Salary','Business income','Allowance','Gift','Other income'];
 
 /* ---------- storage ---------- */
-function blank(){ return { version:1, accounts:[], tx:[], expCats:DEFAULT_EXP.slice(), incCats:DEFAULT_INC.slice(), lastBackup:null }; }
+function blank(){ return { version:1, accounts:[], tx:[], expCats:DEFAULT_EXP.slice(), incCats:DEFAULT_INC.slice(), lastBackup:null, fx:{perKina:{}, manual:{}, updated:null, source:''} }; }
 function load(){
   try{ const raw = localStorage.getItem(KEY); if(!raw) return blank();
-    const d = JSON.parse(raw); return Object.assign(blank(), d);
+    const d = Object.assign(blank(), JSON.parse(raw)); d.fx = Object.assign({perKina:{}, manual:{}, updated:null, source:''}, d.fx||{}); return d;
   }catch(e){ return blank(); }
 }
 let S = load();
@@ -25,7 +25,27 @@ const view = $('#view');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const toToea = v => Math.round(parseFloat(String(v).replace(/,/g,'')) * 100);
-const fmt = t => { const n = (t||0)/100; const s = Math.abs(n).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}); return (n<0?'-':'') + 'K ' + s; };
+/* Currencies. Rates are stored as "units of that currency per 1 Kina", the way the rate services give them. */
+const CUR = {
+  PGK:['Papua New Guinea kina','K '], AUD:['Australian dollar','A$'], USD:['US dollar','US$'], EUR:['Euro','€'], GBP:['British pound','£'],
+  JPY:['Japanese yen','JP¥'], CNY:['Chinese yuan','CN¥'], NZD:['New Zealand dollar','NZ$'], SGD:['Singapore dollar','S$'], HKD:['Hong Kong dollar','HK$'],
+  INR:['Indian rupee','₹'], IDR:['Indonesian rupiah','Rp '], PHP:['Philippine peso','₱'], MYR:['Malaysian ringgit','RM '], THB:['Thai baht','฿'],
+  KRW:['South Korean won','₩'], TWD:['Taiwan dollar','NT$'], VND:['Vietnamese dong','₫'], FJD:['Fiji dollar','FJ$'], SBD:['Solomon Islands dollar','SI$'],
+  VUV:['Vanuatu vatu','VT '], WST:['Samoan tala','WS$'], TOP:['Tongan paʻanga','T$'], XPF:['Pacific franc','XPF '], CAD:['Canadian dollar','C$'],
+  CHF:['Swiss franc','CHF '], SEK:['Swedish krona','SEK '], NOK:['Norwegian krone','NOK '], DKK:['Danish krone','DKK '], ZAR:['South African rand','R '],
+  AED:['UAE dirham','AED '], SAR:['Saudi riyal','SAR '], QAR:['Qatari riyal','QAR '], BRL:['Brazilian real','R$'], MXN:['Mexican peso','MX$'],
+  RUB:['Russian ruble','₽'], TRY:['Turkish lira','₺'], PKR:['Pakistani rupee','PKR '], BDT:['Bangladeshi taka','৳'], LKR:['Sri Lankan rupee','LKR '],
+  NPR:['Nepalese rupee','NPR '], EGP:['Egyptian pound','EGP '], NGN:['Nigerian naira','₦'], KES:['Kenyan shilling','KSh '], ILS:['Israeli shekel','₪'], PLN:['Polish zloty','zł ']
+};
+const CURS = Object.keys(CUR);
+const POPULAR = ['PGK','AUD','USD','CNY','SBD','INR','EUR','GBP','JPY','NZD','FJD','PHP','SGD'];
+const curSym = c => (CUR[c] ? CUR[c][1] : (c||'PGK')+' ');
+const curName = c => CUR[c] ? CUR[c][0] : c;
+const fmt = (t, c) => { const n = (t||0)/100; const s = Math.abs(n).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}); return (n<0?'-':'') + curSym(c||'PGK') + s; };
+const curOptions = sel => [...POPULAR, ...CURS.filter(c=>!POPULAR.includes(c)).sort()].map((c,i)=>`${i===POPULAR.length?'<option disabled>──────────</option>':''}<option value="${c}" ${c===sel?'selected':''}>${c} · ${esc(curName(c))}</option>`).join('');
+function kinaPer(c){ if(!c || c==='PGK') return 1; const m = S.fx.manual[c]; if(m>0) return m; const r = S.fx.perKina[c]; return r>0 ? 1/r : null; }
+function toKina(toea, c){ const r = kinaPer(c); return r==null ? null : Math.round(toea*r); }
+const rateText = c => { const r = kinaPer(c); return r==null ? 'No rate yet' : '1 '+c+' = K '+(r>=1 ? r.toFixed(4) : r.toPrecision(4)); };
 const pad = n => String(n).padStart(2,'0');
 const today = () => { const d = new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); };
 const monthKey = d => d.slice(0,7);
@@ -37,13 +57,14 @@ const dayLabel = d => { const t = today(); if(d===t) return 'Today';
   if(d===ys) return 'Yesterday'; const [Y,M,D] = d.split('-'); return (+D)+' '+MONTHS[+M-1].slice(0,3)+' '+Y; };
 const acc = id => S.accounts.find(a => a.id===id);
 const accName = id => (acc(id)||{name:'(deleted account)'}).name;
+const accCur = id => (acc(id)||{}).cur || 'PGK';
 
 function balance(id){
   const a = acc(id); let b = a ? a.start : 0;
   for(const t of S.tx){
     if(t.type==='inc' && t.acc===id) b += t.amt;
     else if(t.type==='exp' && t.acc===id) b -= t.amt;
-    else if(t.type==='trf'){ if(t.acc===id) b -= t.amt; if(t.to===id) b += t.amt; }
+    else if(t.type==='trf'){ if(t.acc===id) b -= t.amt; if(t.to===id) b += (t.amt2 ?? t.amt); }
   }
   return b;
 }
@@ -66,11 +87,13 @@ function confirmBox(msg, yesLabel, onYes){
 
 function txRow(t){
   let title, sub, cls, sign;
-  if(t.type==='trf'){ title = 'Transfer'; sub = esc(accName(t.acc))+' → '+esc(accName(t.to)); cls='trf'; sign=''; }
+  const c1 = accCur(t.acc); let amtTxt = fmt(t.amt, c1);
+  if(t.type==='trf'){ title = 'Transfer'; sub = esc(accName(t.acc))+' → '+esc(accName(t.to)); cls='trf'; sign='';
+    if(t.amt2 != null && accCur(t.to)!==c1) amtTxt += ' → ' + fmt(t.amt2, accCur(t.to)); }
   else { title = esc(t.cat); sub = esc(accName(t.acc)); cls = t.type; sign = t.type==='exp' ? '-' : '+'; }
   if(t.note) sub += ' · ' + esc(t.note);
   return `<div class="item" data-tx="${esc(t.id)}"><div><div class="t">${title}</div><div class="s">${sub}</div></div>
-    <div class="money ${cls}">${sign}${fmt(t.amt)}</div></div>`;
+    <div class="money ${cls}">${sign}${esc(amtTxt)}</div></div>`;
 }
 function bindTxRows(root){ root.querySelectorAll('[data-tx]').forEach(el => el.onclick = () => openTxForm(S.tx.find(t=>t.id===el.dataset.tx))); }
 
@@ -107,7 +130,7 @@ addEventListener('popstate', () => {
   if(now - lastBackAt < 2000){ leaving = true; history.back(); return; }
   lastBackAt = now; toast('Press back again to close the app'); armBack();
 });
-function render(){ ({home:renderHome, acc:renderAccountDash, cat:renderCategory, accounts:renderAccounts, history:renderHistory, more:renderMore}[current] || renderHome)(); }
+function render(){ ({home:renderHome, fx:renderFx, calc:renderCalc, acc:renderAccountDash, cat:renderCategory, accounts:renderAccounts, history:renderHistory, more:renderMore}[current] || renderHome)(); }
 
 /* ---------- category icons ---------- */
 const ICON = {
@@ -144,7 +167,7 @@ function monthSums(accId, mk){
   for(const t of S.tx){ if(monthKey(t.date)!==mk) continue;
     if(t.type==='inc' && t.acc===accId) inc += t.amt;
     else if(t.type==='exp' && t.acc===accId) exp += t.amt;
-    else if(t.type==='trf'){ if(t.acc===accId) tout += t.amt; if(t.to===accId) tin += t.amt; } }
+    else if(t.type==='trf'){ if(t.acc===accId) tout += t.amt; if(t.to===accId) tin += (t.amt2 ?? t.amt); } }
   return {inc, exp, tin, tout};
 }
 function openAccount(id){ pushNav(); accSel = id; accMonth = monthKey(today()); current = 'acc'; show(); }
@@ -159,21 +182,29 @@ function renderHome(){
     $('#firstAcc').onclick = () => openAccForm(); return;
   }
   const mk = monthKey(today()), mn = MONTHS[+mk.slice(5)-1];
-  const total = S.accounts.reduce((s,a)=>s+balance(a.id),0);
-  let spent = 0, earned = 0; S.accounts.forEach(a => { const m = monthSums(a.id, mk); spent += m.exp; earned += m.inc; });
+  let total = 0, spent = 0, earned = 0, missing = 0;
+  S.accounts.forEach(a => { const c = a.cur||'PGK', b = toKina(balance(a.id), c); if(b==null){ missing++; return; }
+    const m = monthSums(a.id, mk); total += b; spent += toKina(m.exp, c); earned += toKina(m.inc, c); });
   const recent = sortedTx().slice(0,5);
   view.innerHTML = `
   <div class="card hero"><div style="font-size:14px;opacity:.85">Total in all accounts</div><div class="big">${fmt(total)}</div>
     <div class="grid2" style="margin-top:10px"><div><span style="font-size:13px;opacity:.85">Spent in ${mn}</span><b class="hv">${fmt(spent)}</b></div>
-      <div><span style="font-size:13px;opacity:.85">Received in ${mn}</span><b class="hv">${fmt(earned)}</b></div></div></div>
+      <div><span style="font-size:13px;opacity:.85">Received in ${mn}</span><b class="hv">${fmt(earned)}</b></div></div>
+    ${missing?`<div style="font-size:13px;opacity:.85;margin-top:8px">${missing} foreign account${missing>1?'s':''} not counted yet: no exchange rate. Open Currency exchange with signal.</div>`:''}
+    ${S.accounts.some(a=>(a.cur||'PGK')!=='PGK')?'<div style="font-size:12px;opacity:.75;margin-top:6px">Foreign accounts are counted in Kina at today\'s rate.</div>':''}</div>
   <div class="row" style="margin:4px 2px 0"><h2 style="margin:0">Your accounts</h2><span class="muted" style="font-size:13px">Tap to open</span></div>
   <div class="tiles acc-tiles">${S.accounts.map(a => { const col = tileColor(a.name);
     return `<button class="tile acc-tile" data-acc="${esc(a.id)}" aria-label="Open ${esc(a.name)}">
       <span class="ti-ic" style="background:${col}1f;color:${col}">${iconSvg(a.purpose+' '+a.name, 28, a.name)}</span>
-      <span class="ti-nm">${esc(a.name)}</span></button>`; }).join('')}
+      <span class="ti-nm">${esc(a.name)}</span>${(a.cur||'PGK')!=='PGK'?`<span class="ti-cur">${esc(a.cur)}</span>`:''}</button>`; }).join('')}
     <button class="tile acc-tile add-tile" id="newAcc" aria-label="New account"><span class="ti-ic"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="ti-nm">New account</span></button>
   </div>
   <button id="newTrf" style="width:100%;margin:12px 0" ${S.accounts.length<2?'disabled':''}>Transfer between accounts</button>
+  <div class="row" style="margin:4px 2px 0"><h2 style="margin:0">Tools</h2></div>
+  <div class="tiles acc-tiles" style="margin-bottom:12px">
+    <button class="tile acc-tile" id="toCalc"><span class="ti-ic" style="background:#534AB71f;color:#534AB7"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h.01M12 19h4"/></svg></span><span class="ti-nm">Calculator</span></button>
+    <button class="tile acc-tile" id="toFx"><span class="ti-ic" style="background:#185FA51f;color:#185FA5"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/><circle cx="12" cy="12" r="0.5"/></svg></span><span class="ti-nm">Currency exchange</span></button>
+  </div>
   <div class="card"><div class="row"><h2 style="margin:0">Recent</h2><button id="seeHist" class="sm">See all</button></div>
     ${recent.length ? recent.map(txRow).join('') : '<div class="muted" style="padding-top:8px">Open an account above to record your first expense.</div>'}
   </div>
@@ -182,6 +213,8 @@ function renderHome(){
   $('#newAcc').onclick = () => openAccForm();
   $('#newTrf').onclick = () => { if(S.accounts.length<2) return toast('Add a second account to make transfers'); openTxForm(null,'trf'); };
   $('#seeHist').onclick = () => go('history');
+  $('#toCalc').onclick = () => go('calc');
+  $('#toFx').onclick = () => go('fx');
   bindTxRows(view);
   const nb = $('#nudgeBackup'); if(nb) nb.onclick = () => go('more');
 }
@@ -190,28 +223,30 @@ function renderHome(){
 function renderAccountDash(){
   const a = acc(accSel); if(!a){ current='home'; return renderHome(); }
   $('#title').textContent = a.name;
-  const mk = accMonth, m = monthSums(a.id, mk);
+  const mk = accMonth, m = monthSums(a.id, mk), cur = a.cur||'PGK', f = v => fmt(v, cur);
+  const kb = cur!=='PGK' ? toKina(balance(a.id), cur) : null;
   const sumCat = (type, c) => S.tx.filter(t=>t.type===type && t.acc===a.id && t.cat===c && monthKey(t.date)===mk).reduce((s,t)=>s+t.amt,0);
   const tiles = (type, list) => list.map(c => { const v = sumCat(type, c), col = tileColor(c);
     return `<button class="tile" data-cat="${esc(c)}" data-ct="${type}">
       <span class="ti-ic" style="background:${col}1f;color:${col}">${iconSvg(c, 26)}</span>
-      <span class="ti-nm">${esc(c)}</span><span class="ti-v ${v?(type==='exp'?'exp':'inc'):''}">${v?fmt(v):'—'}</span></button>`; }).join('');
+      <span class="ti-nm">${esc(c)}</span><span class="ti-v ${v?(type==='exp'?'exp':'inc'):''}">${v?f(v):'—'}</span></button>`; }).join('');
   const trf = sortedTx().filter(t => t.type==='trf' && (t.acc===a.id || t.to===a.id) && monthKey(t.date)===mk);
   view.innerHTML = `<button id="back" class="sm" style="margin-bottom:10px">‹ All accounts</button>
   <div class="card hero"><div style="font-size:14px;opacity:.85">${esc(a.purpose)}</div>
     <div style="font-size:21px;font-weight:700;margin-top:2px">${esc(a.name)}</div>
-    <div class="big" style="margin-top:4px">${fmt(balance(a.id))}</div>
+    <div class="big" style="margin-top:4px">${f(balance(a.id))}</div>
+    ${cur!=='PGK'?`<div style="font-size:14px;opacity:.9">${kb==null?'No exchange rate yet':'≈ '+fmt(kb)+' · '+esc(rateText(cur))}</div>`:''}
     <div class="row" style="margin-top:10px;background:rgba(255,255,255,.12);border-radius:10px;padding:2px">
       <button id="pm" class="mbtn" aria-label="Previous month">‹</button><b>${monthName(mk)}</b><button id="nm" class="mbtn" aria-label="Next month">›</button></div>
-    <div class="grid2" style="margin-top:10px"><div><span style="font-size:13px;opacity:.85">Money in</span><b class="hv">${fmt(m.inc + m.tin)}</b></div>
-      <div><span style="font-size:13px;opacity:.85">Money out</span><b class="hv">${fmt(m.exp + m.tout)}</b></div></div></div>
+    <div class="grid2" style="margin-top:10px"><div><span style="font-size:13px;opacity:.85">Money in</span><b class="hv">${f(m.inc + m.tin)}</b></div>
+      <div><span style="font-size:13px;opacity:.85">Money out</span><b class="hv">${f(m.exp + m.tout)}</b></div></div></div>
   <div class="grid2" style="margin-bottom:12px"><button id="addExp">+ Expense</button><button id="addInc">+ Income</button></div>
-  <div class="card"><div class="row"><h2 style="margin:0">Spending</h2><span class="muted" style="font-size:13px">${fmt(m.exp)}</span></div>
+  <div class="card"><div class="row"><h2 style="margin:0">Spending</h2><span class="muted" style="font-size:13px">${f(m.exp)}</span></div>
     <div class="tiles">${tiles('exp', S.expCats)}</div></div>
-  <div class="card"><div class="row"><h2 style="margin:0">Income</h2><span class="muted" style="font-size:13px">${fmt(m.inc)}</span></div>
+  <div class="card"><div class="row"><h2 style="margin:0">Income</h2><span class="muted" style="font-size:13px">${f(m.inc)}</span></div>
     <div class="tiles">${tiles('inc', S.incCats)}</div></div>
   <div class="card"><div class="row"><h2 style="margin:0">Transfers</h2><button id="trf" class="sm" ${S.accounts.length<2?'disabled':''}>New transfer</button></div>
-    ${trf.length ? trf.map(t => { const out = t.acc===a.id; return `<div class="item" data-tx="${esc(t.id)}"><div><div class="t">${out?'To '+esc(accName(t.to)):'From '+esc(accName(t.acc))}</div><div class="s">${esc(dayLabel(t.date))}${t.note?' · '+esc(t.note):''}</div></div><div class="money trf">${out?'-':'+'}${fmt(t.amt)}</div></div>`; }).join('')
+    ${trf.length ? trf.map(t => { const out = t.acc===a.id; return `<div class="item" data-tx="${esc(t.id)}"><div><div class="t">${out?'To '+esc(accName(t.to)):'From '+esc(accName(t.acc))}</div><div class="s">${esc(dayLabel(t.date))}${t.note?' · '+esc(t.note):''}</div></div><div class="money trf">${out?'-':'+'}${f(out ? t.amt : (t.amt2 ?? t.amt))}</div></div>`; }).join('')
       : `<div class="muted" style="padding-top:8px">No transfers in ${monthName(mk)}.</div>`}</div>
   <button id="editAcc" style="width:100%;margin-bottom:12px">Edit this account</button>`;
   $('#back').onclick = () => appBack();
@@ -230,18 +265,19 @@ function renderCategory(){
   if(!catSel){ current = 'home'; return renderHome(); }
   const {type, name, acc:accId} = catSel, col = tileColor(name), a = acc(accId);
   $('#title').textContent = name;
+  const cur = a ? (a.cur||'PGK') : 'PGK', f = v => fmt(v, cur);
   const match = t => t.type===type && t.cat===name && (!accId || t.acc===accId);
   const list = sortedTx().filter(t => match(t) && monthKey(t.date)===catMonth);
   const tot = list.reduce((s,t)=>s+t.amt,0);
   const prev = S.tx.filter(t => match(t) && monthKey(t.date)===shiftMonth(catMonth,-1)).reduce((s,t)=>s+t.amt,0);
   let diff = '';
-  if(prev){ const d = tot - prev; diff = d===0 ? 'Same as last month' : fmt(Math.abs(d))+(d>0?' more':' less')+' than last month'; }
+  if(prev){ const d = tot - prev; diff = d===0 ? 'Same as last month' : f(Math.abs(d))+(d>0?' more':' less')+' than last month'; }
   let html = `<button id="back" class="sm" style="margin-bottom:10px">‹ Back to ${esc(a ? a.name : 'home')}</button>
   <div class="card"><div class="row" style="justify-content:flex-start;gap:14px">
       <span class="ti-ic" style="background:${col}1f;color:${col};width:56px;height:56px">${iconSvg(name, 30)}</span>
       <div><div style="font-weight:700;font-size:19px">${esc(name)}</div><div class="muted">${type==='exp'?'Spending':'Income'}${a?' · '+esc(a.name):''}</div></div></div>
     <div class="row" style="margin-top:14px"><button id="pm" aria-label="Previous month">‹</button><b>${monthName(catMonth)}</b><button id="nm" aria-label="Next month">›</button></div>
-    <div class="big ${type==='exp'?'exp':'inc'}" style="margin-top:8px">${fmt(tot)}</div>
+    <div class="big ${type==='exp'?'exp':'inc'}" style="margin-top:8px">${f(tot)}</div>
     <div class="muted">${list.length} record${list.length===1?'':'s'}${diff?' · '+esc(diff):''}</div>
     <button class="primary" id="addHere">Add ${type==='exp'?'an expense':'income'} to ${esc(name)}</button></div>`;
   if(!list.length) html += `<div class="card empty">Nothing recorded in ${esc(name)} for ${monthName(catMonth)}.</div>`;
@@ -267,11 +303,11 @@ function backupNudge(){
 
 function renderAccounts(){
   $('#title').textContent = 'Accounts';
-  const total = S.accounts.reduce((s,a)=>s+balance(a.id),0);
+  const total = S.accounts.reduce((s,a)=>s+(toKina(balance(a.id), a.cur||'PGK')||0),0);
   view.innerHTML = `
   <div class="card"><h2>Total in all accounts</h2><div class="big">${fmt(total)}</div></div>
   ${S.accounts.map(a=>`<div class="card" data-acc="${esc(a.id)}" style="cursor:pointer"><div class="row"><div><div style="font-weight:700;font-size:17px">${esc(a.name)}</div>
-     <div class="acc-purpose">${esc(a.purpose)}</div></div><div class="money" style="font-size:18px">${fmt(balance(a.id))}</div></div></div>`).join('')}
+     <div class="acc-purpose">${esc(a.purpose)}</div></div><div style="text-align:right"><div class="money" style="font-size:18px">${fmt(balance(a.id), a.cur)}</div>${(a.cur||'PGK')!=='PGK'&&toKina(balance(a.id),a.cur)!=null?`<div class="muted" style="font-size:13px">≈ ${fmt(toKina(balance(a.id),a.cur))}</div>`:''}</div></div></div>`).join('')}
   <button class="primary" id="newAcc">Add an account</button>
   <button id="newTrf" style="width:100%;margin-top:10px" ${S.accounts.length<2?'class="hidden"':''}>Transfer between accounts</button>`;
   view.querySelectorAll('[data-acc]').forEach(el => el.onclick = () => openAccount(el.dataset.acc));
@@ -305,7 +341,8 @@ function openAccForm(a){
     <form novalidate>
       <label for="an">Account name</label><input id="an" maxlength="40" placeholder="BSP savings" value="${esc(a?.name||'')}">
       <label for="ap">What is this account for?</label><input id="ap" maxlength="100" placeholder="Household spending and bills" value="${esc(a?.purpose||'')}">
-      <label for="as">Money in it right now (K)</label><input id="as" inputmode="decimal" placeholder="0.00" value="${editing?(a.start/100).toFixed(2):''}">
+      <label for="ac">Currency</label><select id="ac">${curOptions(a?.cur||'PGK')}</select>
+      <label for="as" id="asl">Money in it right now (${esc(curSym(a?.cur||'PGK').trim())})</label><input id="as" inputmode="decimal" placeholder="0.00" value="${editing?(a.start/100).toFixed(2):''}">
       <div class="muted" style="margin-top:4px">${editing?'This is the starting balance. Changing it changes the current balance by the same amount.':'Leave empty if the account starts at K 0.'}</div>
       <div class="err" id="aerr"></div>
       <button class="primary" type="submit">${editing?'Save changes':'Create account'}</button>
@@ -315,14 +352,16 @@ function openAccForm(a){
     s.querySelector('[data-close]').onclick = close;
     const f = s.querySelector('form'), err = s.querySelector('#aerr');
     f.oninput = () => err.textContent = '';
+    s.querySelector('#ac').onchange = e => { s.querySelector('#asl').textContent = 'Money in it right now ('+curSym(e.target.value).trim()+')'; };
     f.onsubmit = e => { e.preventDefault();
-      const name = s.querySelector('#an').value.trim(), purpose = s.querySelector('#ap').value.trim(), sv = s.querySelector('#as').value.trim();
+      const name = s.querySelector('#an').value.trim(), purpose = s.querySelector('#ap').value.trim(), sv = s.querySelector('#as').value.trim(), cur = s.querySelector('#ac').value;
       if(!name) return err.textContent = 'Give the account a name.';
       if(!purpose) return err.textContent = 'Say what this account is for.';
       if(S.accounts.some(x => x.name.toLowerCase()===name.toLowerCase() && x.id!==a?.id)) return err.textContent = 'You already have an account with that name.';
       const start = sv==='' ? 0 : toToea(sv);
       if(Number.isNaN(start)) return err.textContent = 'Enter the amount as a number, like 250.00';
-      if(editing){ Object.assign(a, {name, purpose, start}); } else { S.accounts.push({id:uid(), name, purpose, start, created:Date.now()}); }
+      if(editing && (a.cur||'PGK')!==cur && S.tx.some(t => t.acc===a.id || t.to===a.id)) return err.textContent = 'This account already has records, so its currency can\'t be changed. Make a new account instead.';
+      if(editing){ Object.assign(a, {name, purpose, start, cur}); } else { S.accounts.push({id:uid(), name, purpose, start, cur, created:Date.now()}); }
       save(); close(); toast(editing?'Account saved':'Account created'); render();
     };
     const del = s.querySelector('[data-del]');
@@ -345,9 +384,11 @@ function openTxForm(t, presetType, presetAcc, presetCat){
   sheet(`<div class="row"><div style="font-weight:700;font-size:19px">${editing?'Edit record':'Add a record'}</div><button data-close aria-label="Close">✕</button></div>
     <form novalidate>
       <div class="seg" style="margin-top:12px"><button type="button" data-type="exp">Expense</button><button type="button" data-type="inc">Income</button><button type="button" data-type="trf">Transfer</button></div>
-      <label for="ta">Amount (K)</label><input id="ta" inputmode="decimal" placeholder="0.00" value="${editing?(t.amt/100).toFixed(2):''}" style="font-size:22px;font-weight:700">
+      <label for="ta" id="tal">Amount</label><input id="ta" inputmode="decimal" placeholder="0.00" value="${editing?(t.amt/100).toFixed(2):''}" style="font-size:22px;font-weight:700">
       <label for="tf" id="tfl">Account</label><select id="tf">${accOpts(firstAcc)}</select>
-      <div id="toWrap"><label for="tt">To account</label><select id="tt">${accOpts(secondAcc)}</select></div>
+      <div id="toWrap"><label for="tt">To account</label><select id="tt">${accOpts(secondAcc)}</select>
+        <div id="rcvWrap" class="hidden"><label for="ta2" id="ta2l">Amount received</label><input id="ta2" inputmode="decimal" placeholder="0.00" value="${editing&&t.amt2!=null?(t.amt2/100).toFixed(2):''}">
+        <div class="muted" id="rcvHint" style="margin-top:4px"></div></div></div>
       <div id="catWrap"><label>Category</label><div class="chips" id="chips"></div></div>
       <label for="td">Date</label><input id="td" type="date" value="${esc(t?.date||today())}">
       <label for="tn">Note (optional)</label><input id="tn" maxlength="120" placeholder="Rice and tinned fish at the market" value="${esc(t?.note||'')}">
@@ -369,8 +410,22 @@ function openTxForm(t, presetType, presetAcc, presetCat){
       list.forEach(c => { const b = document.createElement('button'); b.type='button'; b.textContent=c; if(c===cat) b.className='on';
         b.onclick = () => { cat = c; err.textContent=''; drawType(); }; chips.appendChild(b); });
     };
-    s.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { type = b.dataset.type; err.textContent=''; drawType(); });
-    drawType();
+    let rcvTouched = editing && t.amt2 != null;
+    const fx = () => {
+      const cf = accCur(s.querySelector('#tf').value), ct = accCur(s.querySelector('#tt').value);
+      s.querySelector('#tal').textContent = 'Amount ('+curSym(cf).trim()+')';
+      const cross = type==='trf' && cf!==ct;
+      s.querySelector('#rcvWrap').classList.toggle('hidden', !cross);
+      if(!cross) return;
+      s.querySelector('#ta2l').textContent = 'Amount received in '+accName(s.querySelector('#tt').value)+' ('+curSym(ct).trim()+')';
+      const rf = kinaPer(cf), rt = kinaPer(ct);
+      s.querySelector('#rcvHint').textContent = (rf==null||rt==null) ? 'No exchange rate saved yet. Type the amount you actually received.' : 'Worked out at today\'s rate. Change it to what the bank actually gave you.';
+      if(!rcvTouched && rf!=null && rt!=null){ const a1 = toToea(s.querySelector('#ta').value); s.querySelector('#ta2').value = a1>0 ? (a1*rf/rt/100).toFixed(2) : ''; }
+    };
+    s.querySelector('#ta2').oninput = () => { rcvTouched = true; };
+    s.querySelector('#ta').addEventListener('input', fx); s.querySelector('#tf').addEventListener('change', fx); s.querySelector('#tt').addEventListener('change', () => { rcvTouched = false; fx(); });
+    s.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { type = b.dataset.type; err.textContent=''; drawType(); fx(); });
+    drawType(); fx();
     s.querySelector('form').oninput = () => err.textContent = '';
     if(!editing) setTimeout(()=>s.querySelector('#ta').focus(), 50);
     s.querySelector('form').onsubmit = e => { e.preventDefault();
@@ -383,13 +438,15 @@ function openTxForm(t, presetType, presetAcc, presetCat){
       else if(!cat) return err.textContent = 'Pick a category.';
       if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return err.textContent = 'Pick a date.';
       const rec = {type, amt, acc:from, date, note};
-      if(type==='trf'){ rec.to = to; rec.cat = 'Transfer'; } else { rec.cat = cat; delete rec.to; }
-      if(editing){ for(const k of ['to']) delete t[k]; Object.assign(t, rec); }
+      if(type==='trf'){ rec.to = to; rec.cat = 'Transfer';
+        if(accCur(from)!==accCur(to)){ const a2 = toToea(s.querySelector('#ta2').value); if(!(a2 > 0)) return err.textContent = 'Enter the amount received.'; rec.amt2 = a2; } }
+      else { rec.cat = cat; }
+      if(editing){ for(const k of ['to','amt2']) delete t[k]; Object.assign(t, rec); }
       else S.tx.push(Object.assign({id:uid(), ts:Date.now()}, rec));
       save(); close(); toast(editing?'Saved':(type==='exp'?'Expense saved':type==='inc'?'Income saved':'Transfer saved')); render();
     };
     const del = s.querySelector('[data-del]');
-    if(del) del.onclick = () => confirmBox('Delete this record of '+fmt(t.amt)+'?', 'Delete', () => {
+    if(del) del.onclick = () => confirmBox('Delete this record of '+fmt(t.amt, accCur(t.acc))+'?', 'Delete', () => {
       S.tx = S.tx.filter(x => x.id!==t.id); save(); close(); toast('Record deleted'); render(); });
   });
 }
@@ -400,8 +457,9 @@ function renderHistory(){
   const list = sortedTx().filter(t => monthKey(t.date)===histMonth
     && (!histAcc || t.acc===histAcc || t.to===histAcc)
     && (!q || (t.note||'').toLowerCase().includes(q) || (t.cat||'').toLowerCase().includes(q) || fmt(t.amt).toLowerCase().includes(q)));
-  const spent = list.filter(t=>t.type==='exp').reduce((s,t)=>s+t.amt,0);
-  const earned = list.filter(t=>t.type==='inc').reduce((s,t)=>s+t.amt,0);
+  const inK = t => toKina(t.amt, accCur(t.acc)) || 0;
+  const spent = list.filter(t=>t.type==='exp').reduce((s,t)=>s+inK(t),0);
+  const earned = list.filter(t=>t.type==='inc').reduce((s,t)=>s+inK(t),0);
   let html = `<div class="card"><div class="row"><button id="pm" aria-label="Previous month">‹</button><b style="font-size:17px">${monthName(histMonth)}</b><button id="nm" aria-label="Next month">›</button></div>
     <div class="grid2" style="margin-top:12px"><div class="stat"><span class="muted">Spent</span><b class="exp">${fmt(spent)}</b></div><div class="stat"><span class="muted">Received</span><b class="inc">${fmt(earned)}</b></div></div>
     <label for="ha">Account</label><select id="ha"><option value="">All accounts</option>${S.accounts.map(a=>`<option value="${esc(a.id)}" ${a.id===histAcc?'selected':''}>${esc(a.name)}</option>`).join('')}</select>
@@ -426,8 +484,9 @@ function downloadFile(name, text, mime){
 }
 function csv(){
   const q = v => '"'+String(v??'').replace(/"/g,'""')+'"';
-  const rows = [['Date','Type','Amount (K)','Account','To account','Category','Note'].map(q).join(',')];
-  sortedTx().reverse().forEach(t => rows.push([t.date, {exp:'Expense',inc:'Income',trf:'Transfer'}[t.type], (t.amt/100).toFixed(2), accName(t.acc), t.to?accName(t.to):'', t.type==='trf'?'':t.cat, t.note||''].map(q).join(',')));
+  const rows = [['Date','Type','Amount','Currency','Account','To account','Amount received','Received currency','Category','Note'].map(q).join(',')];
+  sortedTx().reverse().forEach(t => { const rc = t.to ? accCur(t.to) : ''; const ra = t.to ? ((t.amt2 ?? t.amt)/100).toFixed(2) : '';
+    rows.push([t.date, {exp:'Expense',inc:'Income',trf:'Transfer'}[t.type], (t.amt/100).toFixed(2), accCur(t.acc), accName(t.acc), t.to?accName(t.to):'', ra, rc, t.type==='trf'?'':t.cat, t.note||''].map(q).join(',')); });
   return rows.join('\r\n');
 }
 function renderMore(){
@@ -438,6 +497,8 @@ function renderMore(){
   <div class="card"><h2>Appearance</h2>
     <div class="seg" id="themeSeg">${[['auto','Auto'],['light','Light'],['dark','Dark']].map(([k,l])=>`<button data-th="${k}" class="${tm===k?'on':''}">${l}</button>`).join('')}</div>
     <div class="muted" style="margin-top:8px">Auto follows your phone's own setting.</div></div>
+  <div class="card"><h2>Currency exchange</h2><div class="muted">${S.fx.updated?'Rates last updated '+esc(new Date(S.fx.updated).toLocaleString('en-AU',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})):'No exchange rates saved yet.'}</div>
+    <button id="toFx2" style="width:100%;margin-top:12px">Open converter and rates</button></div>
   <div class="card"><h2>Backup</h2>
     <div class="muted">Your records are saved only on this phone. Make a backup file every week or two and keep a copy somewhere safe, like your email or Google Drive.</div>
     <div class="muted" style="margin-top:6px">Last backup: <b>${esc(last)}</b></div>
@@ -456,6 +517,7 @@ function renderMore(){
     <button class="danger" id="reset" style="width:100%;margin-top:12px">Reset everything</button></div>
   <div class="muted" style="text-align:center;margin:10px 0 20px">Kina Tracker · ${S.accounts.length} accounts · ${S.tx.length} records</div>`;
   $('#reset').onclick = openReset;
+  $('#toFx2').onclick = () => go('fx');
   view.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { setTheme(b.dataset.th); render(); });
   $('#bk').onclick = () => { const d = new Date(); downloadFile('kina-tracker-backup-'+today()+'.json', JSON.stringify(Object.assign({}, S, {exported:d.toISOString()}), null, 1), 'application/json');
     S.lastBackup = Date.now(); save(); toast('Backup file saved to Downloads'); render(); };
@@ -503,6 +565,142 @@ function openReset(){
   });
 }
 
+/* ---------- exchange rates (live when online, last saved rates when offline) ---------- */
+const RATE_SOURCES = [
+  ['open.er-api.com', 'https://open.er-api.com/v6/latest/PGK', j => j && j.result==='success' && j.rates ? j.rates : null],
+  ['currency-api', 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/pgk.json', j => { if(!j || !j.pgk) return null; const o = {}; for(const k in j.pgk) o[k.toUpperCase()] = j.pgk[k]; return o; }]
+];
+let fxBusy = false, fxErr = '';
+async function fetchRates(fromButton){
+  if(fxBusy) return; if(!navigator.onLine){ if(fromButton) toast('No internet. Using the last saved rates.'); return; }
+  fxBusy = true; fxErr = ''; if(current==='fx') drawFxStatus();
+  for(const [name, url, pick] of RATE_SOURCES){
+    try{
+      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 12000);
+      const res = await fetch(url, {cache:'no-store', signal:ctl.signal}); clearTimeout(tm);
+      if(!res.ok) continue;
+      const rates = pick(await res.json()); if(!rates) continue;
+      const per = {}; for(const c of CURS){ const v = +rates[c]; if(c!=='PGK' && v>0) per[c] = v; }
+      if(Object.keys(per).length < 5) continue;
+      S.fx.perKina = Object.assign({}, S.fx.perKina, per); S.fx.updated = Date.now(); S.fx.source = name; save();
+      fxBusy = false; if(fromButton) toast('Exchange rates updated');
+      if(current==='fx') { drawFxStatus(); drawFxRates(); calcFx(); } else if(['home','acc','accounts','history','cat','more'].includes(current)) render();
+      return;
+    }catch(e){ /* try the next source */ }
+  }
+  fxBusy = false; fxErr = 'Could not reach the rate service. Using the last saved rates.';
+  if(fromButton) toast(fxErr); if(current==='fx') drawFxStatus();
+}
+function ratesStale(){ return !S.fx.updated || Date.now() - S.fx.updated > 10*60*1000; }
+let fxTimer = null;
+function startFxLive(){ stopFxLive(); if(ratesStale()) fetchRates(false); fxTimer = setInterval(() => { if(current!=='fx') return stopFxLive(); if(ratesStale()) fetchRates(false); }, 60*1000); }
+function stopFxLive(){ if(fxTimer){ clearInterval(fxTimer); fxTimer = null; } }
+
+let fxAmt = '100', fxFrom = 'AUD', fxTo = 'PGK';
+function renderFx(){
+  $('#title').textContent = 'Currency exchange';
+  view.innerHTML = `<button id="back" class="sm" style="margin-bottom:10px">‹ Back</button>
+  <div class="card"><label for="fa" style="margin-top:0">Amount</label><input id="fa" inputmode="decimal" value="${esc(fxAmt)}" style="font-size:22px;font-weight:700">
+    <label for="ff">From</label><select id="ff">${curOptions(fxFrom)}</select>
+    <div style="display:flex;justify-content:center;margin:10px 0 -4px"><button id="fs" class="sm" aria-label="Swap currencies">⇅ Swap</button></div>
+    <label for="ft" style="margin-top:0">To</label><select id="ft">${curOptions(fxTo)}</select>
+    <div class="big" id="fr" style="margin-top:14px;font-size:30px;white-space:normal;overflow-wrap:anywhere"></div>
+    <div class="muted" id="frate"></div></div>
+  <div class="card"><h2>${'Your amount in other currencies'}</h2><div id="fall"></div></div>
+  <div class="card"><div class="row"><h2 style="margin:0">Exchange rates</h2><button id="fu" class="sm">Update now</button></div>
+    <div class="muted" id="fstat" style="margin-top:6px"></div>
+    <div class="muted" style="margin-top:6px">Tap a currency to type the rate your bank or money changer gave you.</div>
+    <input id="fq" type="search" placeholder="Find a currency" style="margin-top:10px"><div id="frates"></div></div>`;
+  $('#back').onclick = () => appBack();
+  $('#fa').oninput = e => { fxAmt = e.target.value; calcFx(); };
+  $('#ff').onchange = e => { fxFrom = e.target.value; calcFx(); };
+  $('#ft').onchange = e => { fxTo = e.target.value; calcFx(); };
+  $('#fs').onclick = () => { [fxFrom, fxTo] = [fxTo, fxFrom]; $('#ff').value = fxFrom; $('#ft').value = fxTo; calcFx(); };
+  $('#fu').onclick = () => fetchRates(true);
+  $('#fq').oninput = () => drawFxRates();
+  drawFxStatus(); drawFxRates(); calcFx(); startFxLive();
+}
+function drawFxStatus(){
+  const el = $('#fstat'); if(!el) return;
+  const when = S.fx.updated ? new Date(S.fx.updated).toLocaleString('en-AU',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'}) : null;
+  el.textContent = fxBusy ? 'Updating rates…' : (!navigator.onLine ? 'Offline. ' : '') + (when ? 'Rates updated '+when+(navigator.onLine?' · refreshes automatically while you have internet':' · using these until you reconnect') : 'No rates saved yet. Connect to the internet to get them.') + (fxErr ? ' '+fxErr : '');
+}
+function calcFx(){
+  const out = $('#fr'); if(!out) return;
+  const amt = parseFloat(String(fxAmt).replace(/,/g,'')), rf = kinaPer(fxFrom), rt = kinaPer(fxTo);
+  if(!(amt>=0)){ out.textContent = '—'; $('#frate').textContent = 'Type an amount'; $('#fall').innerHTML=''; return; }
+  if(rf==null || rt==null){ out.textContent = '—'; $('#frate').textContent = 'No rate for '+(rf==null?fxFrom:fxTo)+' yet. Connect to the internet or tap it below to type a rate.'; }
+  else { out.textContent = fmt(Math.round(amt*rf/rt*100), fxTo); $('#frate').textContent = fmt(Math.round(amt*100), fxFrom)+' at 1 '+fxFrom+' = '+(rf/rt).toPrecision(5)+' '+fxTo; }
+  const list = POPULAR.filter(c => c!==fxFrom); const box = $('#fall'); box.innerHTML = '';
+  list.forEach(c => { const rc = kinaPer(c); const row = document.createElement('div'); row.className = 'item'; row.style.cursor = 'default';
+    const l = document.createElement('div'); l.innerHTML = `<div class="t">${esc(c)}</div><div class="s">${esc(curName(c))}</div>`;
+    const r = document.createElement('div'); r.className = 'money'; r.textContent = (rf==null||rc==null) ? '—' : fmt(Math.round(amt*rf/rc*100), c);
+    row.append(l, r); box.appendChild(row); });
+}
+function drawFxRates(){
+  const box = $('#frates'); if(!box) return; const q = ($('#fq')?.value||'').trim().toLowerCase();
+  const list = [...POPULAR, ...CURS.filter(c=>!POPULAR.includes(c)).sort()].filter(c => c!=='PGK' && (!q || c.toLowerCase().includes(q) || curName(c).toLowerCase().includes(q)));
+  box.innerHTML = list.map(c => { const mine = S.fx.manual[c] > 0;
+    return `<div class="item" data-rate="${c}"><div><div class="t">${esc(c)} · ${esc(curName(c))}</div><div class="s">${mine?'Your rate':(S.fx.perKina[c]?'Online rate':'No rate yet')}</div></div><div class="money" style="text-align:right">${esc(rateText(c).replace('1 '+c+' = ',''))}<div class="s" style="font-weight:400">per 1 ${esc(c)}</div></div></div>`; }).join('') || '<div class="muted" style="padding-top:8px">No currency matches.</div>';
+  box.querySelectorAll('[data-rate]').forEach(el => el.onclick = () => openRateForm(el.dataset.rate));
+}
+function openRateForm(c){
+  const online = S.fx.perKina[c] ? 1/S.fx.perKina[c] : null, mine = S.fx.manual[c] > 0;
+  sheet(`<div class="row"><div style="font-weight:700;font-size:19px">${esc(c)} · ${esc(curName(c))}</div><button data-close aria-label="Close">✕</button></div>
+    <label for="mr">How many Kina for 1 ${esc(c)}?</label><input id="mr" inputmode="decimal" value="${mine ? S.fx.manual[c] : (online ? online.toPrecision(6) : '')}" placeholder="2.95">
+    <div class="muted" style="margin-top:6px">${online ? 'Online rate: 1 '+esc(c)+' = K '+online.toPrecision(5) : 'No online rate saved yet.'}${mine ? ' You are using your own rate.' : ''}</div>
+    <div class="err" id="mrerr"></div>
+    <button class="primary" data-save>Use my rate</button>
+    ${mine?'<button data-clear style="width:100%;margin-top:10px">Go back to the online rate</button>':''}`,
+  (sh, close) => {
+    sh.querySelector('[data-close]').onclick = close;
+    sh.querySelector('[data-save]').onclick = () => { const v = parseFloat(sh.querySelector('#mr').value.replace(/,/g,''));
+      if(!(v>0)) return sh.querySelector('#mrerr').textContent = 'Enter a rate bigger than zero, like 2.95';
+      S.fx.manual[c] = v; save(); close(); toast('Your rate for '+c+' is saved'); drawFxRates(); calcFx(); };
+    const cl = sh.querySelector('[data-clear]'); if(cl) cl.onclick = () => { delete S.fx.manual[c]; save(); close(); toast('Using the online rate for '+c); drawFxRates(); calcFx(); };
+  });
+}
+
+/* ---------- calculator ---------- */
+let calcExpr = '', calcLast = '';
+function calcEval(expr){
+  const src = expr.replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-');
+  if(!/^[0-9.+\-*/%() ]*$/.test(src) || !src.trim()) return null;
+  const toks = src.match(/\d*\.?\d+|[+\-*/%()]/g) || []; let i = 0;
+  const peek = () => toks[i], next = () => toks[i++];
+  function prim(){ const t = next(); if(t==='(') { const v = add(); if(next()!==')') throw 0; return v; } if(t==='-') return -prim(); if(t==='+') return prim();
+    const n = parseFloat(t); if(isNaN(n)) throw 0; if(peek()==='%'){ next(); return n/100; } return n; }
+  function mul(){ let v = prim(); while(peek()==='*'||peek()==='/'){ const o = next(), r = prim(); v = o==='*' ? v*r : v/r; } return v; }
+  function add(){ let v = mul(); while(peek()==='+'||peek()==='-'){ const o = next(), r = mul(); v = o==='+' ? v+r : v-r; } return v; }
+  try{ const v = add(); if(i!==toks.length || !isFinite(v)) return null; return Math.round(v*1e10)/1e10; }catch(e){ return null; }
+}
+function renderCalc(){
+  $('#title').textContent = 'Calculator';
+  const keys = ['C','⌫','%','÷','7','8','9','×','4','5','6','−','1','2','3','+','00','0','.','='];
+  view.innerHTML = `<button id="back" class="sm" style="margin-bottom:10px">‹ Back</button>
+  <div class="card"><div class="muted" id="cx" style="min-height:24px;text-align:right;font-size:17px;overflow-wrap:anywhere"></div>
+    <div class="big" id="cr" style="text-align:right;white-space:normal;overflow-wrap:anywhere;min-height:46px"></div></div>
+  <div class="calc">${keys.map(k=>`<button data-k="${k}" class="${'÷×−+'.includes(k)?'op':k==='='?'eq':k==='C'||k==='⌫'||k==='%'?'fn':''}">${k}</button>`).join('')}</div>
+  <div class="grid2" style="margin:12px 0"><button id="cUse">Use as expense</button><button id="cFx">Convert currency</button></div>`;
+  const draw = () => { $('#cx').textContent = calcLast || calcExpr; const v = calcEval(calcExpr); $('#cr').textContent = calcExpr ? (v==null ? '' : v.toLocaleString('en-AU',{maximumFractionDigits:8})) : '0'; };
+  const press = k => {
+    const wasDone = !!calcLast; calcLast = '';
+    if(k==='C'){ calcExpr=''; }
+    else if(k==='⌫'){ calcExpr = wasDone ? '' : calcExpr.slice(0,-1); }
+    else if(k==='='){ const v = calcEval(calcExpr); if(v==null){ toast('Check the sum'); return; } calcLast = calcExpr+' ='; calcExpr = String(v).replace('-','−'); }
+    else { if(wasDone && /[0-9.]/.test(k)) calcExpr = ''; const ops = '÷×−+%'; if(ops.includes(k) && (!calcExpr || '÷×−+'.includes(calcExpr.slice(-1)))) { if(k==='−' && !calcExpr) calcExpr='−'; else if(calcExpr) calcExpr = calcExpr.slice(0,-1)+k; }
+      else if(k==='.' ){ const part = calcExpr.split(/[÷×−+%]/).pop(); if(!part.includes('.')) calcExpr += part ? '.' : '0.'; }
+      else calcExpr += k; }
+    draw();
+  };
+  view.querySelectorAll('[data-k]').forEach(b => b.onclick = () => press(b.dataset.k));
+  $('#back').onclick = () => appBack();
+  $('#cUse').onclick = () => { const v = calcEval(calcExpr); if(!(v>0)) return toast('Work out an amount above zero first');
+    openTxForm(null, 'exp'); setTimeout(() => { const i = document.querySelector('.sheet #ta'); if(i){ i.value = v.toFixed(2); i.dispatchEvent(new Event('input')); } }, 60); };
+  $('#cFx').onclick = () => { const v = calcEval(calcExpr); if(v>0) fxAmt = String(v); go('fx'); };
+  draw();
+}
+
 /* ---------- light / dark mode ---------- */
 const THEME_KEY = 'kinaTracker.theme';
 const darkQuery = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
@@ -522,11 +720,16 @@ $('#themeBtn').onclick = () => { setTheme(isDark() ? 'light' : 'dark'); toast(is
 /* ---------- start ---------- */
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => go(b.dataset.v));
 const net = () => $('#offline').classList.toggle('hidden', navigator.onLine);
-addEventListener('online', net); addEventListener('offline', net); net();
+addEventListener('online', () => { net(); if(ratesStale()) fetchRates(false); if(current==='fx') drawFxStatus(); });
+addEventListener('offline', () => { net(); if(current==='fx') drawFxStatus(); }); net();
+if(navigator.onLine && ratesStale()) setTimeout(() => fetchRates(false), 1500);
 addEventListener('storage', e => { if(e.key===KEY){ S = load(); render(); } });
 render();
 try{ history.replaceState({kina:'root'}, ''); }catch(e){}
-armBack();
+/* Chrome ignores history entries added before the user has touched the page, so arm the back guard on the first touch. */
+let armed = false;
+const firstTouch = () => { if(armed) return; armed = true; armBack(); removeEventListener('pointerdown', firstTouch, true); removeEventListener('keydown', firstTouch, true); };
+addEventListener('pointerdown', firstTouch, true); addEventListener('keydown', firstTouch, true);
 if('serviceWorker' in navigator && location.protocol !== 'file:'){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
