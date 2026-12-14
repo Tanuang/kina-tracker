@@ -79,11 +79,52 @@ let current = 'home', histMonth = monthKey(today()), histAcc = '', histSearch = 
 
 function go(v){
   current = v;
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v===v));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v===v)); catSel = null; accSel = null;
   if(v==='add'){ openTxForm(); current='home'; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on', b.dataset.v==='home')); }
   render(); window.scrollTo(0,0);
 }
-function render(){ ({home:renderHome, accounts:renderAccounts, history:renderHistory, more:renderMore}[current] || renderHome)(); }
+function render(){ ({home:renderHome, acc:renderAccountDash, cat:renderCategory, accounts:renderAccounts, history:renderHistory, more:renderMore}[current] || renderHome)(); }
+
+/* ---------- category icons ---------- */
+const ICON = {
+  food:'<path d="M4 11h16a8 8 0 0 1-16 0z"/><path d="M8 7c0-1.5 1-2 1-3M12 7c0-1.5 1-2 1-3M16 7c0-1.5 1-2 1-3"/>',
+  fuel:'<path d="M4 20V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15M3 20h12M4 10h10"/><path d="M14 8h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3"/>',
+  phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
+  family:'<circle cx="8" cy="7" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2 21v-1a6 6 0 0 1 12 0v1M14 21v-1a4 4 0 0 1 8 0v1"/>',
+  home:'<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10M10 20v-6h4v6"/>',
+  business:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>',
+  health:'<path d="M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6-8 11-8 11z"/><path d="M12 10v5M9.5 12.5h5"/>',
+  school:'<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c0 1.5 3 3 6 3s6-1.5 6-3v-5M22 9v6"/>',
+  wallet:'<path d="M3 7a2 2 0 0 1 2-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M16 14h2"/>',
+  coins:'<ellipse cx="9" cy="7" rx="6" ry="3"/><path d="M3 7v5c0 1.7 2.7 3 6 3s6-1.3 6-3V7"/><path d="M15 11c3.3 0 6 1.3 6 3v4c0 1.7-2.7 3-6 3s-6-1.3-6-3"/>',
+  gift:'<rect x="3" y="9" width="18" height="12" rx="1"/><path d="M12 9v12M3 13h18M12 9C10 4 6 5 7 8c.5 1 5 1 5 1s4.5 0 5-1c1-3-3-4-5 1"/>',
+  bank:'<path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>',
+  other:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'
+};
+const ICON_RULES = [[/\bbank|\bbsp\b|westpac|\banz\b|savings|nasfund|credit union/,'bank'],[/\bcash\b|wallet|pocket/,'wallet'],[/business|trading|store|shop/,'business'],[/food|grocer|market|meal|kai/,'food'],[/fuel|transport|\bbus\b|pmv|taxi|\bcar\b|hilux|vehicle/,'fuel'],[/phone|credit|data|digicel|bmobile/,'phone'],
+  [/family|church|wantok|tithe|custom/,'family'],[/bill|rent|house|power|water|electric/,'home'],
+  [/health|medic|clinic|hospital|doctor/,'health'],[/school|fee|educat/,'school'],[/salary|wage|pay/,'wallet'],[/allowance|loan|interest/,'coins'],[/gift|present/,'gift']];
+const TILE_COLORS = ['#0F6E56','#993C1D','#185FA5','#854F0B','#534AB7','#993556','#3B6D11','#5F5E5A'];
+function iconFor(name){ const n = String(name).toLowerCase(); for(const [re,k] of ICON_RULES) if(re.test(n)) return k; return /other/.test(n) ? 'other' : null; }
+function iconSvg(name, size, letterFrom){
+  const k = iconFor(name);
+  if(!k) return `<span style="font-size:${Math.round(size*0.7)}px;font-weight:800">${esc(String(letterFrom ?? name).trim().charAt(0).toUpperCase()||'?')}</span>`;
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
+}
+function tileColor(name){ let h = 0; for(const c of String(name)) h = (h*31 + c.charCodeAt(0)) >>> 0; return TILE_COLORS[h % TILE_COLORS.length]; }
+
+/* ---------- home: accounts ---------- */
+let catSel = null, catMonth = monthKey(today()), accSel = null, accMonth = monthKey(today());
+function monthSums(accId, mk){
+  let inc = 0, exp = 0, tin = 0, tout = 0;
+  for(const t of S.tx){ if(monthKey(t.date)!==mk) continue;
+    if(t.type==='inc' && t.acc===accId) inc += t.amt;
+    else if(t.type==='exp' && t.acc===accId) exp += t.amt;
+    else if(t.type==='trf'){ if(t.acc===accId) tout += t.amt; if(t.to===accId) tin += t.amt; } }
+  return {inc, exp, tin, tout};
+}
+function openAccount(id){ accSel = id; accMonth = monthKey(today()); current = 'acc'; markNav('home'); render(); window.scrollTo(0,0); }
+function markNav(v){ document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v===v)); }
 
 function renderHome(){
   $('#title').textContent = 'Kina Tracker';
@@ -93,38 +134,104 @@ function renderHome(){
       <button class="primary" id="firstAcc">Add an account</button></div>`;
     $('#firstAcc').onclick = () => openAccForm(); return;
   }
-  const mk = monthKey(today());
+  const mk = monthKey(today()), mn = MONTHS[+mk.slice(5)-1];
   const total = S.accounts.reduce((s,a)=>s+balance(a.id),0);
-  const mtx = S.tx.filter(t=>monthKey(t.date)===mk);
-  const spent = mtx.filter(t=>t.type==='exp').reduce((s,t)=>s+t.amt,0);
-  const earned = mtx.filter(t=>t.type==='inc').reduce((s,t)=>s+t.amt,0);
-  const byCat = {}; mtx.filter(t=>t.type==='exp').forEach(t => byCat[t.cat]=(byCat[t.cat]||0)+t.amt);
-  const cats = Object.entries(byCat).sort((a,b)=>b[1]-a[1]);
-  const max = cats.length ? cats[0][1] : 1;
-  const recent = sortedTx().slice(0,6);
+  let spent = 0, earned = 0; S.accounts.forEach(a => { const m = monthSums(a.id, mk); spent += m.exp; earned += m.inc; });
+  const recent = sortedTx().slice(0,5);
   view.innerHTML = `
-  <div class="card"><h2>Total in all accounts</h2><div class="big ${total<0?'exp':''}">${fmt(total)}</div>
-    <div class="grid2" style="margin-top:12px">
-      <div class="stat"><span class="muted">Spent in ${MONTHS[+mk.slice(5)-1]}</span><b class="exp">${fmt(spent)}</b></div>
-      <div class="stat"><span class="muted">Received in ${MONTHS[+mk.slice(5)-1]}</span><b class="inc">${fmt(earned)}</b></div>
-    </div></div>
-  <div class="card"><div class="row"><h2 style="margin:0">Accounts</h2><button id="seeAcc" style="min-height:36px;padding:4px 12px;font-size:14px">See all</button></div>
-    ${S.accounts.map(a=>`<div class="item" data-acc="${esc(a.id)}"><div><div class="t">${esc(a.name)}</div><div class="s">${esc(a.purpose)}</div></div><div class="money">${fmt(balance(a.id))}</div></div>`).join('')}
+  <div class="card hero"><div style="font-size:14px;opacity:.85">Total in all accounts</div><div class="big">${fmt(total)}</div>
+    <div class="grid2" style="margin-top:10px"><div><span style="font-size:13px;opacity:.85">Spent in ${mn}</span><b class="hv">${fmt(spent)}</b></div>
+      <div><span style="font-size:13px;opacity:.85">Received in ${mn}</span><b class="hv">${fmt(earned)}</b></div></div></div>
+  <div class="row" style="margin:4px 2px 0"><h2 style="margin:0">Your accounts</h2><span class="muted" style="font-size:13px">Tap to open</span></div>
+  <div class="tiles acc-tiles">${S.accounts.map(a => { const col = tileColor(a.name);
+    return `<button class="tile acc-tile" data-acc="${esc(a.id)}" aria-label="Open ${esc(a.name)}">
+      <span class="ti-ic" style="background:${col}1f;color:${col}">${iconSvg(a.purpose+' '+a.name, 28, a.name)}</span>
+      <span class="ti-nm">${esc(a.name)}</span></button>`; }).join('')}
+    <button class="tile acc-tile add-tile" id="newAcc" aria-label="New account"><span class="ti-ic"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="ti-nm">New account</span></button>
   </div>
-  <div class="card"><h2>Where the money went this month</h2>
-    ${cats.length ? cats.map(([c,v])=>`<div style="margin-bottom:10px"><div class="row" style="font-size:15px"><span>${esc(c)}</span><span class="money">${fmt(v)}</span></div><div class="bar"><i style="width:${Math.max(3,Math.round(v/max*100))}%"></i></div></div>`).join('')
-      : '<div class="muted">No spending recorded this month yet.</div>'}
-  </div>
-  <div class="card"><div class="row"><h2 style="margin:0">Recent</h2><button id="seeHist" style="min-height:36px;padding:4px 12px;font-size:14px">See all</button></div>
-    ${recent.length ? recent.map(txRow).join('') : '<div class="muted" style="padding-top:8px">Tap Add below to record your first expense.</div>'}
+  <button id="newTrf" style="width:100%;margin:12px 0" ${S.accounts.length<2?'disabled':''}>Transfer between accounts</button>
+  <div class="card"><div class="row"><h2 style="margin:0">Recent</h2><button id="seeHist" class="sm">See all</button></div>
+    ${recent.length ? recent.map(txRow).join('') : '<div class="muted" style="padding-top:8px">Open an account above to record your first expense.</div>'}
   </div>
   ${backupNudge()}`;
-  $('#seeAcc').onclick = () => go('accounts');
+  view.querySelectorAll('[data-acc]').forEach(el => el.onclick = () => openAccount(el.dataset.acc));
+  $('#newAcc').onclick = () => openAccForm();
+  $('#newTrf').onclick = () => { if(S.accounts.length<2) return toast('Add a second account to make transfers'); openTxForm(null,'trf'); };
   $('#seeHist').onclick = () => go('history');
-  view.querySelectorAll('[data-acc]').forEach(el => el.onclick = () => openAccDetail(el.dataset.acc));
   bindTxRows(view);
   const nb = $('#nudgeBackup'); if(nb) nb.onclick = () => go('more');
 }
+
+/* ---------- second page: one account ---------- */
+function renderAccountDash(){
+  const a = acc(accSel); if(!a){ current='home'; return renderHome(); }
+  $('#title').textContent = a.name;
+  const mk = accMonth, m = monthSums(a.id, mk);
+  const sumCat = (type, c) => S.tx.filter(t=>t.type===type && t.acc===a.id && t.cat===c && monthKey(t.date)===mk).reduce((s,t)=>s+t.amt,0);
+  const tiles = (type, list) => list.map(c => { const v = sumCat(type, c), col = tileColor(c);
+    return `<button class="tile" data-cat="${esc(c)}" data-ct="${type}">
+      <span class="ti-ic" style="background:${col}1f;color:${col}">${iconSvg(c, 26)}</span>
+      <span class="ti-nm">${esc(c)}</span><span class="ti-v ${v?(type==='exp'?'exp':'inc'):''}">${v?fmt(v):'—'}</span></button>`; }).join('');
+  const trf = sortedTx().filter(t => t.type==='trf' && (t.acc===a.id || t.to===a.id) && monthKey(t.date)===mk);
+  view.innerHTML = `<button id="back" class="sm" style="margin-bottom:10px">‹ All accounts</button>
+  <div class="card hero"><div style="font-size:14px;opacity:.85">${esc(a.purpose)}</div>
+    <div style="font-size:21px;font-weight:700;margin-top:2px">${esc(a.name)}</div>
+    <div class="big" style="margin-top:4px">${fmt(balance(a.id))}</div>
+    <div class="row" style="margin-top:10px;background:rgba(255,255,255,.12);border-radius:10px;padding:2px">
+      <button id="pm" class="mbtn" aria-label="Previous month">‹</button><b>${monthName(mk)}</b><button id="nm" class="mbtn" aria-label="Next month">›</button></div>
+    <div class="grid2" style="margin-top:10px"><div><span style="font-size:13px;opacity:.85">Money in</span><b class="hv">${fmt(m.inc + m.tin)}</b></div>
+      <div><span style="font-size:13px;opacity:.85">Money out</span><b class="hv">${fmt(m.exp + m.tout)}</b></div></div></div>
+  <div class="grid2" style="margin-bottom:12px"><button id="addExp">+ Expense</button><button id="addInc">+ Income</button></div>
+  <div class="card"><div class="row"><h2 style="margin:0">Spending</h2><span class="muted" style="font-size:13px">${fmt(m.exp)}</span></div>
+    <div class="tiles">${tiles('exp', S.expCats)}</div></div>
+  <div class="card"><div class="row"><h2 style="margin:0">Income</h2><span class="muted" style="font-size:13px">${fmt(m.inc)}</span></div>
+    <div class="tiles">${tiles('inc', S.incCats)}</div></div>
+  <div class="card"><div class="row"><h2 style="margin:0">Transfers</h2><button id="trf" class="sm" ${S.accounts.length<2?'disabled':''}>New transfer</button></div>
+    ${trf.length ? trf.map(t => { const out = t.acc===a.id; return `<div class="item" data-tx="${esc(t.id)}"><div><div class="t">${out?'To '+esc(accName(t.to)):'From '+esc(accName(t.acc))}</div><div class="s">${esc(dayLabel(t.date))}${t.note?' · '+esc(t.note):''}</div></div><div class="money trf">${out?'-':'+'}${fmt(t.amt)}</div></div>`; }).join('')
+      : `<div class="muted" style="padding-top:8px">No transfers in ${monthName(mk)}.</div>`}</div>
+  <button id="editAcc" style="width:100%;margin-bottom:12px">Edit this account</button>`;
+  $('#back').onclick = () => { accSel = null; go('home'); };
+  $('#pm').onclick = () => { accMonth = shiftMonth(accMonth,-1); render(); };
+  $('#nm').onclick = () => { accMonth = shiftMonth(accMonth,1); render(); };
+  $('#addExp').onclick = () => openTxForm(null, 'exp', a.id);
+  $('#addInc').onclick = () => openTxForm(null, 'inc', a.id);
+  $('#trf').onclick = () => { if(S.accounts.length<2) return toast('Add a second account to make transfers'); openTxForm(null, 'trf', a.id); };
+  $('#editAcc').onclick = () => openAccForm(a);
+  view.querySelectorAll('[data-cat]').forEach(el => el.onclick = () => { catSel = {type:el.dataset.ct, name:el.dataset.cat, acc:a.id}; catMonth = mk; current = 'cat'; render(); window.scrollTo(0,0); });
+  bindTxRows(view);
+}
+
+/* ---------- third page: one category in one account ---------- */
+function renderCategory(){
+  if(!catSel){ current = 'home'; return renderHome(); }
+  const {type, name, acc:accId} = catSel, col = tileColor(name), a = acc(accId);
+  $('#title').textContent = name;
+  const match = t => t.type===type && t.cat===name && (!accId || t.acc===accId);
+  const list = sortedTx().filter(t => match(t) && monthKey(t.date)===catMonth);
+  const tot = list.reduce((s,t)=>s+t.amt,0);
+  const prev = S.tx.filter(t => match(t) && monthKey(t.date)===shiftMonth(catMonth,-1)).reduce((s,t)=>s+t.amt,0);
+  let diff = '';
+  if(prev){ const d = tot - prev; diff = d===0 ? 'Same as last month' : fmt(Math.abs(d))+(d>0?' more':' less')+' than last month'; }
+  let html = `<button id="back" class="sm" style="margin-bottom:10px">‹ Back to ${esc(a ? a.name : 'home')}</button>
+  <div class="card"><div class="row" style="justify-content:flex-start;gap:14px">
+      <span class="ti-ic" style="background:${col}1f;color:${col};width:56px;height:56px">${iconSvg(name, 30)}</span>
+      <div><div style="font-weight:700;font-size:19px">${esc(name)}</div><div class="muted">${type==='exp'?'Spending':'Income'}${a?' · '+esc(a.name):''}</div></div></div>
+    <div class="row" style="margin-top:14px"><button id="pm" aria-label="Previous month">‹</button><b>${monthName(catMonth)}</b><button id="nm" aria-label="Next month">›</button></div>
+    <div class="big ${type==='exp'?'exp':'inc'}" style="margin-top:8px">${fmt(tot)}</div>
+    <div class="muted">${list.length} record${list.length===1?'':'s'}${diff?' · '+esc(diff):''}</div>
+    <button class="primary" id="addHere">Add ${type==='exp'?'an expense':'income'} to ${esc(name)}</button></div>`;
+  if(!list.length) html += `<div class="card empty">Nothing recorded in ${esc(name)} for ${monthName(catMonth)}.</div>`;
+  else { let day=''; html += '<div class="card" style="padding-top:2px">';
+    list.forEach(t => { if(t.date!==day){ day=t.date; html += `<div class="day">${esc(dayLabel(day))}</div>`; } html += txRow(t); });
+    html += '</div>'; }
+  view.innerHTML = html;
+  $('#back').onclick = () => { catSel = null; if(a){ current='acc'; render(); window.scrollTo(0,0); } else go('home'); };
+  $('#pm').onclick = () => { catMonth = shiftMonth(catMonth,-1); render(); };
+  $('#nm').onclick = () => { catMonth = shiftMonth(catMonth,1); render(); };
+  $('#addHere').onclick = () => openTxForm(null, type, accId, name);
+  bindTxRows(view);
+}
+
 function backupNudge(){
   if(S.tx.length < 5) return '';
   const days = S.lastBackup ? Math.floor((Date.now()-S.lastBackup)/86400000) : null;
@@ -143,7 +250,7 @@ function renderAccounts(){
      <div class="acc-purpose">${esc(a.purpose)}</div></div><div class="money" style="font-size:18px">${fmt(balance(a.id))}</div></div></div>`).join('')}
   <button class="primary" id="newAcc">Add an account</button>
   <button id="newTrf" style="width:100%;margin-top:10px" ${S.accounts.length<2?'class="hidden"':''}>Transfer between accounts</button>`;
-  view.querySelectorAll('[data-acc]').forEach(el => el.onclick = () => openAccDetail(el.dataset.acc));
+  view.querySelectorAll('[data-acc]').forEach(el => el.onclick = () => openAccount(el.dataset.acc));
   $('#newAcc').onclick = () => openAccForm();
   $('#newTrf').onclick = () => openTxForm(null, 'trf');
 }
@@ -203,11 +310,11 @@ function openAccForm(a){
   });
 }
 
-function openTxForm(t, presetType, presetAcc){
+function openTxForm(t, presetType, presetAcc, presetCat){
   if(!S.accounts.length){ toast('Add an account first'); go('accounts'); openAccForm(); return; }
   const editing = !!t;
   let type = t?.type || presetType || 'exp';
-  let cat = t?.cat || '';
+  let cat = t?.cat || presetCat || '';
   const accOpts = sel => S.accounts.map(a=>`<option value="${esc(a.id)}" ${a.id===sel?'selected':''}>${esc(a.name)}</option>`).join('');
   const firstAcc = t?.acc || presetAcc || S.accounts[0].id;
   const secondAcc = t?.to || (S.accounts.find(a=>a.id!==firstAcc)||{}).id;
@@ -300,9 +407,13 @@ function csv(){
   return rows.join('\r\n');
 }
 function renderMore(){
-  $('#title').textContent = 'Backup and settings';
+  $('#title').textContent = 'Settings and backup';
   const last = S.lastBackup ? new Date(S.lastBackup).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}) : 'never';
+  const tm = getTheme();
   view.innerHTML = `
+  <div class="card"><h2>Appearance</h2>
+    <div class="seg" id="themeSeg">${[['auto','Auto'],['light','Light'],['dark','Dark']].map(([k,l])=>`<button data-th="${k}" class="${tm===k?'on':''}">${l}</button>`).join('')}</div>
+    <div class="muted" style="margin-top:8px">Auto follows your phone's own setting.</div></div>
   <div class="card"><h2>Backup</h2>
     <div class="muted">Your records are saved only on this phone. Make a backup file every week or two and keep a copy somewhere safe, like your email or Google Drive.</div>
     <div class="muted" style="margin-top:6px">Last backup: <b>${esc(last)}</b></div>
@@ -321,6 +432,7 @@ function renderMore(){
     <button class="danger" id="reset" style="width:100%;margin-top:12px">Reset everything</button></div>
   <div class="muted" style="text-align:center;margin:10px 0 20px">Kina Tracker · ${S.accounts.length} accounts · ${S.tx.length} records</div>`;
   $('#reset').onclick = openReset;
+  view.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { setTheme(b.dataset.th); render(); });
   $('#bk').onclick = () => { const d = new Date(); downloadFile('kina-tracker-backup-'+today()+'.json', JSON.stringify(Object.assign({}, S, {exported:d.toISOString()}), null, 1), 'application/json');
     S.lastBackup = Date.now(); save(); toast('Backup file saved to Downloads'); render(); };
   $('#ex').onclick = () => { downloadFile('kina-tracker-'+today()+'.csv', '﻿'+csv(), 'text/csv'); toast('Spreadsheet saved to Downloads'); };
@@ -366,6 +478,22 @@ function openReset(){
     };
   });
 }
+
+/* ---------- light / dark mode ---------- */
+const THEME_KEY = 'kinaTracker.theme';
+const darkQuery = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+function getTheme(){ try{ const m = localStorage.getItem(THEME_KEY); return m==='light'||m==='dark' ? m : 'auto'; }catch(e){ return 'auto'; } }
+function isDark(){ const m = getTheme(); return m==='dark' || (m==='auto' && !!darkQuery && darkQuery.matches); }
+function applyTheme(){
+  const m = getTheme(), root = document.documentElement;
+  if(m==='auto') delete root.dataset.theme; else root.dataset.theme = m;
+  root.classList.toggle('is-dark', isDark());
+  const meta = document.querySelector('meta[name=theme-color]'); if(meta) meta.content = isDark() ? '#0a3d30' : '#0F6E56';
+}
+function setTheme(m){ try{ if(m==='auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, m); }catch(e){} applyTheme(); }
+if(darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', applyTheme);
+applyTheme();
+$('#themeBtn').onclick = () => { setTheme(isDark() ? 'light' : 'dark'); toast(isDark() ? 'Dark mode' : 'Light mode'); if(current==='more') render(); };
 
 /* ---------- start ---------- */
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => go(b.dataset.v));

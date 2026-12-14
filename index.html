@@ -7,11 +7,13 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Kina Tracker</title>
+<script>try{var m=localStorage.getItem('kinaTracker.theme');if(m==='light'||m==='dark')document.documentElement.dataset.theme=m;}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f4f6f5,#0d1412);--card:light-dark(#ffffff,#16201d);--ink:light-dark(#122019,#e7efeb);--mute:light-dark(#5b6b64,#9fb0a8);--line:light-dark(#dde5e1,#26332e);--brand:#0F6E56;--brand2:light-dark(#e1f5ee,#123a2f);--exp:light-dark(#b23a2a,#f0907e);--inc:light-dark(#0f7a4a,#6fd3a2);--trf:light-dark(#2d5fa0,#8db8ec)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(76px + env(safe-area-inset-bottom));-webkit-tap-highlight-color:transparent}
@@ -58,12 +60,42 @@ nav .add svg{width:34px;height:34px}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#122019;color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;z-index:30;white-space:nowrap}
 .err{color:var(--exp);font-size:14px;margin-top:6px;min-height:1em}
 .hidden{display:none!important}
+header h1{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hbtn{background:rgba(255,255,255,.14);border:0;color:#fff;width:42px;height:42px;min-height:42px;padding:0;border-radius:12px;display:inline-flex;align-items:center;justify-content:center}
+.hbtn .moon{display:none}
+.is-dark .hbtn .sun{display:none}.is-dark .hbtn .moon{display:block}
+.hero{background:var(--brand);color:#fff;border-color:var(--brand)}
+.hero .hv{display:block;font-size:18px;white-space:nowrap}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.tile{display:flex;flex-direction:column;align-items:center;gap:5px;padding:12px 4px 10px;border-radius:14px;border:1px solid var(--line);background:var(--card);min-height:112px;text-align:center}
+.tile:active{transform:scale(.97)}
+.ti-ic{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:14px;flex:none}
+.ti-nm{font-size:13px;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
+.ti-v{font-size:12px;font-weight:600;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+.sm{min-height:36px;padding:4px 12px;font-size:14px}
+.acc-tiles .acc-tile{aspect-ratio:1/1;min-height:0;justify-content:center;gap:8px;padding:10px 6px}
+.acc-tile .ti-ic{width:56px;height:56px;border-radius:16px}
+.acc-tile .ti-nm{font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.add-tile{border-style:dashed;color:var(--brand)}.add-tile .ti-ic{background:var(--brand2)}
+button:disabled{opacity:.5}
+.acard{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+.acard:active{transform:scale(.99)}
+.acard-main{flex:1;display:flex;flex-direction:column;gap:1px}
+.acard-nm{font-weight:700;font-size:17px;line-height:1.25}
+.acard-pp{color:var(--mute);font-size:14px}
+.acard-io{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px;font-weight:600;margin-top:4px}
+.acard-bal{font-size:17px;display:flex;align-items:center;gap:6px}
+.chev{color:var(--mute);font-size:22px;font-weight:400}
+.mbtn{background:transparent;border:0;color:#fff;font-size:22px;min-height:40px}
+.hero .big{color:#fff}
+@media (min-width:520px){.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .acc-purpose{color:var(--mute);font-size:14px;margin-top:2px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
-<header><h1 id="title">Kina Tracker</h1><span id="offline" class="muted hidden" style="color:#e1f5ee;font-size:13px">Offline</span></header>
+<header><h1 id="title">Kina Tracker</h1><div style="display:flex;align-items:center;gap:8px;flex:none"><span id="offline" class="hidden" style="color:#e1f5ee;font-size:13px">Offline</span>
+<button id="themeBtn" class="hbtn" aria-label="Switch light or dark mode"><svg class="sun" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></div></header>
 <main id="view"></main>
 
 <nav id="nav">
@@ -71,7 +103,7 @@ nav .add svg{width:34px;height:34px}
   <button data-v="accounts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/></svg>Accounts</button>
   <button data-v="add" class="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>Add</button>
   <button data-v="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>History</button>
-  <button data-v="more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Backup</button>
+  <button data-v="more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
 </nav>
 
 <script src="app.js"></script>
