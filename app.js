@@ -77,12 +77,36 @@ function bindTxRows(root){ root.querySelectorAll('[data-tx]').forEach(el => el.o
 /* ---------- views ---------- */
 let current = 'home', histMonth = monthKey(today()), histAcc = '', histSearch = '';
 
+/* ---------- navigation and the phone's back button ---------- */
+let navStack = [];
+const snap = () => ({current, accSel, accMonth, catSel, catMonth, histMonth, histAcc, y: window.scrollY});
+function navTab(v){ return (v==='acc'||v==='cat') ? 'home' : v; }
+function pushNav(){ navStack.push(snap()); if(navStack.length > 40) navStack.shift(); }
+function show(){ markNav(navTab(current)); render(); window.scrollTo(0,0); }
 function go(v){
-  current = v;
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v===v)); catSel = null; accSel = null;
-  if(v==='add'){ openTxForm(); current='home'; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on', b.dataset.v==='home')); }
-  render(); window.scrollTo(0,0);
+  if(v==='add'){ openTxForm(null, 'exp', current==='acc'||current==='cat' ? accSel : null, current==='cat' && catSel && catSel.type==='exp' ? catSel.name : undefined); return; }
+  if(v==='home'){ navStack = []; }
+  else if(v!==current){ pushNav(); }
+  current = v; catSel = null; accSel = null;
+  show();
 }
+function appBack(){
+  const sheets = document.querySelectorAll('.sheet');
+  if(sheets.length){ sheets[sheets.length-1].remove(); return true; }
+  if(navStack.length){ const s = navStack.pop(); ({current, accSel, accMonth, catSel, catMonth, histMonth, histAcc} = s);
+    markNav(navTab(current)); render(); window.scrollTo(0, s.y||0); return true; }
+  if(current!=='home'){ current='home'; catSel=null; accSel=null; show(); return true; }
+  return false;
+}
+let lastBackAt = 0, leaving = false;
+function armBack(){ try{ history.pushState({kina:'guard'}, ''); }catch(e){} }
+addEventListener('popstate', () => {
+  if(leaving) return;
+  if(appBack()){ armBack(); return; }
+  const now = Date.now();
+  if(now - lastBackAt < 2000){ leaving = true; history.back(); return; }
+  lastBackAt = now; toast('Press back again to close the app'); armBack();
+});
 function render(){ ({home:renderHome, acc:renderAccountDash, cat:renderCategory, accounts:renderAccounts, history:renderHistory, more:renderMore}[current] || renderHome)(); }
 
 /* ---------- category icons ---------- */
@@ -123,7 +147,7 @@ function monthSums(accId, mk){
     else if(t.type==='trf'){ if(t.acc===accId) tout += t.amt; if(t.to===accId) tin += t.amt; } }
   return {inc, exp, tin, tout};
 }
-function openAccount(id){ accSel = id; accMonth = monthKey(today()); current = 'acc'; markNav('home'); render(); window.scrollTo(0,0); }
+function openAccount(id){ pushNav(); accSel = id; accMonth = monthKey(today()); current = 'acc'; show(); }
 function markNav(v){ document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v===v)); }
 
 function renderHome(){
@@ -190,14 +214,14 @@ function renderAccountDash(){
     ${trf.length ? trf.map(t => { const out = t.acc===a.id; return `<div class="item" data-tx="${esc(t.id)}"><div><div class="t">${out?'To '+esc(accName(t.to)):'From '+esc(accName(t.acc))}</div><div class="s">${esc(dayLabel(t.date))}${t.note?' · '+esc(t.note):''}</div></div><div class="money trf">${out?'-':'+'}${fmt(t.amt)}</div></div>`; }).join('')
       : `<div class="muted" style="padding-top:8px">No transfers in ${monthName(mk)}.</div>`}</div>
   <button id="editAcc" style="width:100%;margin-bottom:12px">Edit this account</button>`;
-  $('#back').onclick = () => { accSel = null; go('home'); };
+  $('#back').onclick = () => appBack();
   $('#pm').onclick = () => { accMonth = shiftMonth(accMonth,-1); render(); };
   $('#nm').onclick = () => { accMonth = shiftMonth(accMonth,1); render(); };
   $('#addExp').onclick = () => openTxForm(null, 'exp', a.id);
   $('#addInc').onclick = () => openTxForm(null, 'inc', a.id);
   $('#trf').onclick = () => { if(S.accounts.length<2) return toast('Add a second account to make transfers'); openTxForm(null, 'trf', a.id); };
   $('#editAcc').onclick = () => openAccForm(a);
-  view.querySelectorAll('[data-cat]').forEach(el => el.onclick = () => { catSel = {type:el.dataset.ct, name:el.dataset.cat, acc:a.id}; catMonth = mk; current = 'cat'; render(); window.scrollTo(0,0); });
+  view.querySelectorAll('[data-cat]').forEach(el => el.onclick = () => { pushNav(); catSel = {type:el.dataset.ct, name:el.dataset.cat, acc:a.id}; catMonth = mk; current = 'cat'; show(); });
   bindTxRows(view);
 }
 
@@ -225,7 +249,7 @@ function renderCategory(){
     list.forEach(t => { if(t.date!==day){ day=t.date; html += `<div class="day">${esc(dayLabel(day))}</div>`; } html += txRow(t); });
     html += '</div>'; }
   view.innerHTML = html;
-  $('#back').onclick = () => { catSel = null; if(a){ current='acc'; render(); window.scrollTo(0,0); } else go('home'); };
+  $('#back').onclick = () => appBack();
   $('#pm').onclick = () => { catMonth = shiftMonth(catMonth,-1); render(); };
   $('#nm').onclick = () => { catMonth = shiftMonth(catMonth,1); render(); };
   $('#addHere').onclick = () => openTxForm(null, type, accId, name);
@@ -501,6 +525,8 @@ const net = () => $('#offline').classList.toggle('hidden', navigator.onLine);
 addEventListener('online', net); addEventListener('offline', net); net();
 addEventListener('storage', e => { if(e.key===KEY){ S = load(); render(); } });
 render();
+try{ history.replaceState({kina:'root'}, ''); }catch(e){}
+armBack();
 if('serviceWorker' in navigator && location.protocol !== 'file:'){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
